@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net/http"
 	"path/filepath"
+	"regexp"
 	"sort"
 	"strings"
 	"sync"
@@ -80,6 +81,7 @@ type potReGroup struct {
 	Title string   `json:"title,omitempty"`
 	Year  int      `json:"year,omitempty"`
 	Paths []string `json:"paths,omitempty"`
+	Sizes []int64  `json:"sizes,omitempty"`
 }
 
 // potTitle is a movie or series with files better downloaded again.
@@ -228,8 +230,10 @@ func (s *Server) scanPotential() {
 		key := splitRel(f.Rel)
 		segs := strings.Split(key, "/")
 		name, lib := segs[len(segs)-1], ""
-		if len(segs) == 2 {
-			lib = segs[0]
+		if len(segs) >= 2 {
+			lib = segs[len(segs)-2]
+		} else if r := rootOf(f.Path, s.Engine.LibraryRoots); r != "" {
+			lib = filepath.Base(r)
 		}
 		g := groups[key]
 		if g == nil {
@@ -240,6 +244,7 @@ func (s *Server) scanPotential() {
 		g.Files++
 		g.Bytes += f.Size
 		g.Paths = append(g.Paths, f.Path)
+		g.Sizes = append(g.Sizes, f.Size)
 		whys[key][f.Why]++
 		if g.Kind == "" && f.Kind != "" {
 			g.Kind, g.TMDB, g.TVDB, g.Title, g.Year = f.Kind, f.TMDB, f.TVDB, f.Title, f.Year
@@ -308,19 +313,48 @@ func (s *Server) adminPotential(w http.ResponseWriter, r *http.Request) {
 		view := *sum
 		view.Largest = nil
 		view.Groups = make([]potReGroup, 0, len(sum.Groups))
-		queuedFiles := map[string]int{}
+		// The list is from the last scan: files Tdarr has converted since are
+		// taken off it at once, not at the next scan.
+		queuedFiles, failedFiles := map[string]int{}, map[string]int{}
+		doneFiles, doneBytes := 0, int64(0)
 		for _, g := range sum.Groups {
-			q := 0
-			for _, p := range g.Paths {
-				if j, ok := s.Store.Get(pipeline.ReencodeID(p)); ok && j.State != job.Cleaned && j.State != job.Failed {
-					q++
+			q, f := 0, 0
+			left := g
+			left.Files, left.Bytes = 0, 0
+			for i, p := range g.Paths {
+				size := g.Bytes / int64(len(g.Paths))
+				if i < len(g.Sizes) {
+					size = g.Sizes[i]
 				}
+				if j, ok := s.Store.Get(pipeline.ReencodeID(p)); ok {
+					switch {
+					case j.State == job.Cleaned && j.StateChanged.After(sum.At):
+						doneFiles++
+						doneBytes += size
+						continue
+					case j.State == job.Failed:
+						f++
+					case j.State != job.Cleaned:
+						q++
+					}
+				}
+				left.Files++
+				left.Bytes += size
 			}
-			queuedFiles[g.Key] = q
-			g.Paths = nil
-			view.Groups = append(view.Groups, g)
+			if left.Files == 0 {
+				continue
+			}
+			queuedFiles[g.Key], failedFiles[g.Key] = q, f
+			left.Paths, left.Sizes = nil, nil
+			view.Groups = append(view.Groups, left)
 		}
-		out["queuedFiles"] = queuedFiles
+		sort.Slice(view.Groups, func(i, j int) bool { return view.Groups[i].Bytes > view.Groups[j].Bytes })
+		view.Reencode.Files -= doneFiles
+		view.Reencode.Bytes -= doneBytes
+		view.Older.Files -= doneFiles
+		view.Older.Bytes -= doneBytes
+		out["queuedFiles"], out["failedFiles"] = queuedFiles, failedFiles
+		out["converted"] = map[string]any{"files": doneFiles, "bytes": doneBytes}
 		out["summary"] = view
 		queued := []string{}
 		if s.Attention != nil {
@@ -430,13 +464,36 @@ func (s *Server) adminPotentialScan(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, map[string]bool{"ok": true})
 }
 
-// splitRel is the movie or show folder a library file belongs to: its
-// library folder and the folder under it ("TV/Suits"), or the path itself for
-// a file directly in a library folder.
-func splitRel(rel string) string {
-	segs := strings.Split(filepath.ToSlash(rel), "/")
-	if len(segs) >= 3 {
-		return segs[0] + "/" + segs[1]
+func rootOf(p string, roots []string) string {
+	for _, r := range roots {
+		if rel, err := filepath.Rel(r, p); err == nil && !strings.HasPrefix(rel, "..") {
+			return r
+		}
 	}
-	return filepath.ToSlash(rel)
+	return ""
+}
+
+// seasonDir matches folders that sit inside a show's folder: seasons,
+// specials and extras.
+var seasonDir = regexp.MustCompile(`(?i)^(season[ ._-]*\d+|s\d{1,3}|series[ ._-]*\d+|specials?|extras?|featurettes|ova|ovas|bonus)$`)
+
+// splitRel is the movie or show folder a library file belongs to, relative to
+// its library root: the file's folder, or the folder above it when the file
+// sits in a season, specials or extras folder ("The Good Wife", or
+// "TV/The Good Wife" when the root holds library folders). A file directly in
+// the root is its own group.
+func splitRel(rel string) string {
+	rel = filepath.ToSlash(rel)
+	dir := filepath.ToSlash(filepath.Dir(rel))
+	if dir == "." || dir == "" {
+		return rel
+	}
+	for seasonDir.MatchString(filepath.Base(dir)) {
+		up := filepath.ToSlash(filepath.Dir(dir))
+		if up == "." || up == "" {
+			break
+		}
+		dir = up
+	}
+	return dir
 }

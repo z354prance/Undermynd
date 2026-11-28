@@ -1123,6 +1123,7 @@
   // into what is better downloaded again (Upgrades) and what Tdarr can
   // convert as it is (Re-encode). Ticks live outside the redraws, and while
   // a scan runs only its status line refreshes.
+  function potName(t){var n=t.title||'?';return t.year&&n.indexOf('('+t.year+')')<0?n+' ('+t.year+')':n}
   var potSel={up:{},re:{}},potPick={which:'',page:0,q:''};
   function potentialBox(host){
     var box=hvBox('What Tdarr could still save');host.appendChild(box);var head=el('div','hv-acts');var inner=el('div');box.appendChild(head);box.appendChild(inner);var last=null,poll=null;
@@ -1135,12 +1136,13 @@
       if(!d.library){inner.appendChild(el('div','hv-empty','No media library is set (UNDERMYND_STORAGE_ROOT), so the library cannot be scanned.'));return}
       var sm=d.summary;if(!sm){inner.appendChild(el('div','hv-empty',d.running?'Scanning the library…':'Not scanned yet.'));return}
       if(!sm.groups&&!sm.titles){inner.appendChild(el('div','hv-empty','Scan again to sort the files into download again and re-encode.'));return}
-      var keep=d.measured>=5&&d.keep>0?d.keep:0,up=d.upgrades||{},uq={},qf=d.queuedFiles||{};(d.upgradeQueue||[]).forEach(function(k){uq[k]=true});
+      var keep=d.measured>=5&&d.keep>0?d.keep:0,up=d.upgrades||{},uq={},qf=d.queuedFiles||{},ff=d.failedFiles||{},cv=d.converted||{};(d.upgradeQueue||[]).forEach(function(k){uq[k]=true});
       var ts=sm.titles||[],gs=sm.groups||[];var rdB=(sm.redownload&&sm.redownload.bytes)||0,reB=(sm.reencode&&sm.reencode.bytes)||0,tot=rdB+reB;
       var lead=el('div','hv-potlead');lead.appendChild(el('b','',gb(tot)));lead.appendChild(el('span','',' in older formats ('+sm.older.files.toLocaleString()+' videos)'+(keep?' · Tdarr could free about '+gb(tot*(1-keep)):'')));inner.appendChild(lead);
       if(tot){var bar=el('div','hv-potbar');var a=el('i','up');a.style.width=(rdB/tot*100)+'%';var b2=el('i','re');b2.style.width=(reB/tot*100)+'%';bar.appendChild(a);bar.appendChild(b2);inner.appendChild(bar)}
       var notes=(sm.notes||[]).slice();if(!up.on)notes.push('Upgrades is off: switch it on and choose its profiles under Library › Upgrades to download titles again.');
       notes.forEach(function(n){inner.appendChild(el('p','hv-note warn',n))});
+      if(cv.files)inner.appendChild(el('p','hv-note','Tdarr has converted '+cv.files.toLocaleString()+' of these since the scan ('+gb(cv.bytes)+'); they are off the list.'));
       function tkey(t){return t.kind+':'+(t.tmdb||0)+':'+(t.tvdb||0)}function canUp(t){return t.kind==='movie'?up.movies:t.kind==='show'?up.shows:false}
       var grid=el('div','hv-potgrid');inner.appendChild(grid);var pick=el('div');inner.appendChild(pick);
       function panel(cls,title,sub,why,items,line,send,which){var p=el('section','hv-potp '+cls);var h=el('div','hv-potph');h.appendChild(el('i'));var t=el('div');t.appendChild(el('b','',title));t.appendChild(el('span','',sub));h.appendChild(t);p.appendChild(h);
@@ -1149,8 +1151,8 @@
         if(items.length){acts.appendChild(hvBtn('Send the 10 largest','',function(b){send(items.slice(0,10),b,m)},true));
           acts.appendChild(hvBtn(potPick.which===which?'Close the list':'Choose…','',function(){potPick.which=potPick.which===which?'':which;potPick.page=0;potPick.q='';draw(last)}))}
         acts.appendChild(m);p.appendChild(acts);grid.appendChild(p)}
-      function upLine(t){var r=el('div','hv-potr');r.appendChild(el('b','',(t.title||'?')+(t.year?' ('+t.year+')':'')));r.appendChild(el('span','',(t.kind==='show'?t.files+' episodes · ':'')+(t.why||'')+(uq[tkey(t)]?' · waiting in Upgrades':'')));r.appendChild(el('em','',gb(t.bytes)));return r}
-      function reLine(g){var r=el('div','hv-potr');r.appendChild(el('b','',g.name));r.appendChild(el('span','',(g.files>1?g.files+' files · ':'')+(g.why||'')+(qf[g.key]?' · '+qf[g.key]+' queued':'')));r.appendChild(el('em','',gb(g.bytes)));return r}
+      function upLine(t){var r=el('div','hv-potr');r.appendChild(el('b','',potName(t)));r.appendChild(el('span','',(t.kind==='show'?t.files+' episodes · ':'')+(t.why||'')+(uq[tkey(t)]?' · waiting in Upgrades':'')));r.appendChild(el('em','',gb(t.bytes)));return r}
+      function reLine(g){var r=el('div','hv-potr');r.appendChild(el('b','',g.name));r.appendChild(el('span','',(g.files>1?g.files+' files · ':'')+(g.why||'')+(qf[g.key]?' · '+qf[g.key]+' queued':'')+(ff[g.key]?' · '+ff[g.key]+' failed':'')));r.appendChild(el('em','',gb(g.bytes)));return r}
       function sendUp(list,b,m){list=list.filter(function(t){return canUp(t)&&!uq[tkey(t)]});if(!list.length){m.className='msg err';m.textContent=up.on?'Nothing to send: already waiting, or no upgrade profile for that kind.':'Switch Upgrades on first (Library › Upgrades).';return}
         b.disabled=true;m.className='msg';m.textContent='sending…';api('POST','/tdarr/potential/upgrade',{titles:list.map(function(t){return {kind:t.kind,tmdb:t.tmdb||0,tvdb:t.tvdb||0,title:t.title,year:t.year||0,why:t.why||''}})}).then(function(r){
           list.forEach(function(t){delete potSel.up[tkey(t)]});m.className='msg ok';m.textContent=r.added+' sent to Upgrades'+(r.waiting?' · '+r.waiting+' already waiting':'');setTimeout(load,1200)}).catch(function(e){b.disabled=false;m.className='msg err';m.textContent=e.message})}
@@ -1166,7 +1168,7 @@
       function shown(){var q=potPick.q.toLowerCase();return all.filter(function(x){return !q||((x.title||'')+' '+(x.name||'')).toLowerCase().indexOf(q)>=0})}
       function drawList(){var L=shown(),per=20,pages=Math.max(1,Math.ceil(L.length/per));if(potPick.page>=pages)potPick.page=pages-1;var from=potPick.page*per;listEl.replaceChildren();
         L.slice(from,from+per).forEach(function(x){var k=kf(x),done=isUp?(!!uq[k]||!canUp(x)):((qf[x.key]||0)>=x.files);var row=el('label','hv-potpr'+(done?' dim':''));var cb=el('input');cb.type='checkbox';cb.checked=!!sel[k];cb.disabled=done;cb.onchange=function(){if(cb.checked)sel[k]=x;else delete sel[k];drawFoot()};row.appendChild(cb);
-          row.appendChild(el('b','',isUp?(x.title||'?')+(x.year?' ('+x.year+')':''):x.name));row.appendChild(el('span','',isUp?((x.kind==='show'?x.files+' episodes · ':'')+(x.why||'')+(uq[k]?' · waiting in Upgrades':'')+(!canUp(x)&&!uq[k]?' · no upgrade profile':'')):((x.lib?x.lib+' · ':'')+(x.files>1?x.files+' files · ':'')+(x.why||'')+(qf[x.key]?' · '+qf[x.key]+' queued':''))));row.appendChild(el('em','',gb(x.bytes)));listEl.appendChild(row)});
+          row.appendChild(el('b','',isUp?potName(x):x.name));row.appendChild(el('span','',isUp?((x.kind==='show'?x.files+' episodes · ':'')+(x.why||'')+(uq[k]?' · waiting in Upgrades':'')+(!canUp(x)&&!uq[k]?' · no upgrade profile':'')):((x.lib?x.lib+' · ':'')+(x.files>1?x.files+' files · ':'')+(x.why||'')+(qf[x.key]?' · '+qf[x.key]+' queued':'')+(ff[x.key]?' · '+ff[x.key]+' failed':''))));row.appendChild(el('em','',gb(x.bytes)));listEl.appendChild(row)});
         if(!L.length)listEl.appendChild(el('div','hv-empty','Nothing matches.'));
         var pg=el('div','hv-potpg');var pv=hvBtn('‹ Previous','',function(){potPick.page--;drawList()});pv.disabled=potPick.page===0;var nx=hvBtn('Next ›','',function(){potPick.page++;drawList()});nx.disabled=potPick.page>=pages-1;pg.appendChild(pv);pg.appendChild(el('span','hv-note','Page '+(potPick.page+1)+' of '+pages+' · '+L.length.toLocaleString()+(potPick.q?' match':' in all')));pg.appendChild(nx);listEl.appendChild(pg);drawFoot()}
       function drawFoot(){foot.replaceChildren();var picked=Object.keys(sel).map(function(k){return sel[k]});var m=el('span','msg');var sz=picked.reduce(function(a,x){return a+x.bytes},0);
