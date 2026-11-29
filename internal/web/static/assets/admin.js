@@ -1124,7 +1124,7 @@
   // convert as it is (Re-encode). Ticks live outside the redraws, and while
   // a scan runs only its status line refreshes.
   function potName(t){var n=t.title||'?';return t.year&&n.indexOf('('+t.year+')')<0?n+' ('+t.year+')':n}
-  var potSel={up:{},re:{}},potPick={which:'',page:0,q:''};
+  var potSel={up:{},re:{}},potPick={which:'',page:0,q:'',failed:false};
   function potentialBox(host){
     var box=hvBox('What Tdarr could still save');host.appendChild(box);var head=el('div','hv-acts');var inner=el('div');box.appendChild(head);box.appendChild(inner);var last=null,poll=null;
     function status(d){head.replaceChildren();var sc=hvBtn(d.running?'Scanning…':'Scan the library now','',function(b){b.disabled=true;b.textContent='Scanning…';api('POST','/tdarr/potential/scan').then(function(){setTimeout(load,1500)})});sc.disabled=!!d.running;head.appendChild(sc);
@@ -1143,6 +1143,13 @@
       var notes=(sm.notes||[]).slice();if(!up.on)notes.push('Upgrades is off: switch it on and choose its profiles under Library › Upgrades to download titles again.');
       notes.forEach(function(n){inner.appendChild(el('p','hv-note warn',n))});
       if(cv.files)inner.appendChild(el('p','hv-note','Tdarr has converted '+cv.files.toLocaleString()+' of these since the scan ('+gb(cv.bytes)+'); they are off the list.'));
+      var fGroups=(sm.groups||[]).filter(function(g){return ff[g.key]>0}),fN=fGroups.reduce(function(a,g){return a+ff[g.key]},0);
+      if(fN){var fl=el('div','hv-potfail');fl.appendChild(el('b','',fN+' conversion'+(fN===1?'':'s')+' failed'));fl.appendChild(el('span','',' in '+fGroups.length+' folder'+(fGroups.length===1?'':'s')+'. The library files were left as they were; the reason for each is in Downloads › Pipeline (Problems).'));
+        var fm=el('span','msg');var fa=el('div','hv-acts');
+        fa.appendChild(hvBtn('Send the failed ones again','',function(b){b.disabled=true;fm.className='msg';fm.textContent='queueing…';api('POST','/tdarr/potential/reencode',{keys:fGroups.map(function(g){return g.key}),failedOnly:true}).then(function(r){fm.className='msg ok';fm.textContent=r.queued+' queued for Tdarr again';setTimeout(load,1200)}).catch(function(e){b.disabled=false;fm.className='msg err';fm.textContent=e.message})},true));
+        fa.appendChild(hvBtn(potPick.failed?'Show every folder':'Show them','',function(){potPick.which='re';potPick.failed=!potPick.failed;potPick.page=0;potPick.q='';draw(last)}));
+        fa.appendChild(hvBtn('Open the failures','',function(){tab='jobs';try{history.replaceState(null,'','#jobs')}catch(x){}app()}));
+        fa.appendChild(fm);fl.appendChild(fa);inner.appendChild(fl)}else potPick.failed=false;
       function tkey(t){return t.kind+':'+(t.tmdb||0)+':'+(t.tvdb||0)}function canUp(t){return t.kind==='movie'?up.movies:t.kind==='show'?up.shows:false}
       var grid=el('div','hv-potgrid');inner.appendChild(grid);var pick=el('div');inner.appendChild(pick);
       function panel(cls,title,sub,why,items,line,send,which){var p=el('section','hv-potp '+cls);var h=el('div','hv-potph');h.appendChild(el('i'));var t=el('div');t.appendChild(el('b','',title));t.appendChild(el('span','',sub));h.appendChild(t);p.appendChild(h);
@@ -1152,7 +1159,7 @@
           acts.appendChild(hvBtn(potPick.which===which?'Close the list':'Choose…','',function(){potPick.which=potPick.which===which?'':which;potPick.page=0;potPick.q='';draw(last)}))}
         acts.appendChild(m);p.appendChild(acts);grid.appendChild(p)}
       function upLine(t){var r=el('div','hv-potr');r.appendChild(el('b','',potName(t)));r.appendChild(el('span','',(t.kind==='show'?t.files+' episodes · ':'')+(t.why||'')+(uq[tkey(t)]?' · waiting in Upgrades':'')));r.appendChild(el('em','',gb(t.bytes)));return r}
-      function reLine(g){var r=el('div','hv-potr');r.appendChild(el('b','',g.name));r.appendChild(el('span','',(g.files>1?g.files+' files · ':'')+(g.why||'')+(qf[g.key]?' · '+qf[g.key]+' queued':'')+(ff[g.key]?' · '+ff[g.key]+' failed':'')));r.appendChild(el('em','',gb(g.bytes)));return r}
+      function reLine(g){var r=el('div','hv-potr');r.appendChild(el('b','',g.name));r.appendChild(el('span','',(g.files>1?g.files+' files · ':'')+(g.why||'')+(qf[g.key]?' · '+qf[g.key]+' queued':'')+(ff[g.key]?' · ⚠ '+ff[g.key]+' failed':'')));r.appendChild(el('em','',gb(g.bytes)));return r}
       function sendUp(list,b,m){list=list.filter(function(t){return canUp(t)&&!uq[tkey(t)]});if(!list.length){m.className='msg err';m.textContent=up.on?'Nothing to send: already waiting, or no upgrade profile for that kind.':'Switch Upgrades on first (Library › Upgrades).';return}
         b.disabled=true;m.className='msg';m.textContent='sending…';api('POST','/tdarr/potential/upgrade',{titles:list.map(function(t){return {kind:t.kind,tmdb:t.tmdb||0,tvdb:t.tvdb||0,title:t.title,year:t.year||0,why:t.why||''}})}).then(function(r){
           list.forEach(function(t){delete potSel.up[tkey(t)]});m.className='msg ok';m.textContent=r.added+' sent to Upgrades'+(r.waiting?' · '+r.waiting+' already waiting':'');setTimeout(load,1200)}).catch(function(e){b.disabled=false;m.className='msg err';m.textContent=e.message})}
@@ -1163,12 +1170,12 @@
       panel('up','Download again',ts.length.toLocaleString()+' title'+(ts.length===1?'':'s')+' · '+gb(rdB),'Already someone\'s encode (WEBRip, HDTV, x264…), so converting them again loses quality twice. Upgrades searches each for a WEB-DL or Blu-ray, which Tdarr then converts. They go at Upgrades\' pace ('+(up.moviePerDay||3)+' movies a day, shows one at a time).',ts,upLine,sendUp,'up');
       panel('re','Re-encode as they are',gs.length.toLocaleString()+' folder'+(gs.length===1?'':'s')+' · '+((sm.reencode&&sm.reencode.files)||0).toLocaleString()+' files · '+gb(reB),'Untouched WEB-DLs and remuxes, anime, and files nothing can name. Tdarr converts the file itself; it is replaced only once the result passes the checks.',gs,reLine,sendRe,'re');
       if(!potPick.which)return;var isUp=potPick.which==='up';var all=isUp?ts:gs;var sel=isUp?potSel.up:potSel.re;var kf=isUp?tkey:function(g){return g.key};
-      var pk=el('section','hv-potpick');pick.appendChild(pk);var ph=el('div','hv-potpickh');ph.appendChild(el('b','',isUp?'Choose titles to download again':'Choose folders to re-encode'));
+      var pk=el('section','hv-potpick');pick.appendChild(pk);var ph=el('div','hv-potpickh');ph.appendChild(el('b','',isUp?'Choose titles to download again':potPick.failed?'Folders with failed conversions':'Choose folders to re-encode'));
       var fi=el('input');fi.type='search';fi.placeholder='Filter by name';fi.value=potPick.q;fi.setAttribute('aria-label','Filter');ph.appendChild(fi);pk.appendChild(ph);var listEl=el('div','hv-potpl');pk.appendChild(listEl);var foot=el('div','hv-acts');pk.appendChild(foot);
-      function shown(){var q=potPick.q.toLowerCase();return all.filter(function(x){return !q||((x.title||'')+' '+(x.name||'')).toLowerCase().indexOf(q)>=0})}
+      function shown(){var q=potPick.q.toLowerCase();return all.filter(function(x){return (isUp||!potPick.failed||ff[x.key]>0)&&(!q||((x.title||'')+' '+(x.name||'')).toLowerCase().indexOf(q)>=0)})}
       function drawList(){var L=shown(),per=20,pages=Math.max(1,Math.ceil(L.length/per));if(potPick.page>=pages)potPick.page=pages-1;var from=potPick.page*per;listEl.replaceChildren();
         L.slice(from,from+per).forEach(function(x){var k=kf(x),done=isUp?(!!uq[k]||!canUp(x)):((qf[x.key]||0)>=x.files);var row=el('label','hv-potpr'+(done?' dim':''));var cb=el('input');cb.type='checkbox';cb.checked=!!sel[k];cb.disabled=done;cb.onchange=function(){if(cb.checked)sel[k]=x;else delete sel[k];drawFoot()};row.appendChild(cb);
-          row.appendChild(el('b','',isUp?potName(x):x.name));row.appendChild(el('span','',isUp?((x.kind==='show'?x.files+' episodes · ':'')+(x.why||'')+(uq[k]?' · waiting in Upgrades':'')+(!canUp(x)&&!uq[k]?' · no upgrade profile':'')):((x.lib?x.lib+' · ':'')+(x.files>1?x.files+' files · ':'')+(x.why||'')+(qf[x.key]?' · '+qf[x.key]+' queued':'')+(ff[x.key]?' · '+ff[x.key]+' failed':''))));row.appendChild(el('em','',gb(x.bytes)));listEl.appendChild(row)});
+          row.appendChild(el('b','',isUp?potName(x):x.name));row.appendChild(el('span','',isUp?((x.kind==='show'?x.files+' episodes · ':'')+(x.why||'')+(uq[k]?' · waiting in Upgrades':'')+(!canUp(x)&&!uq[k]?' · no upgrade profile':'')):((x.lib?x.lib+' · ':'')+(x.files>1?x.files+' files · ':'')+(x.why||'')+(qf[x.key]?' · '+qf[x.key]+' queued':'')+(ff[x.key]?' · ⚠ '+ff[x.key]+' failed':''))));row.appendChild(el('em','',gb(x.bytes)));listEl.appendChild(row)});
         if(!L.length)listEl.appendChild(el('div','hv-empty','Nothing matches.'));
         var pg=el('div','hv-potpg');var pv=hvBtn('‹ Previous','',function(){potPick.page--;drawList()});pv.disabled=potPick.page===0;var nx=hvBtn('Next ›','',function(){potPick.page++;drawList()});nx.disabled=potPick.page>=pages-1;pg.appendChild(pv);pg.appendChild(el('span','hv-note','Page '+(potPick.page+1)+' of '+pages+' · '+L.length.toLocaleString()+(potPick.q?' match':' in all')));pg.appendChild(nx);listEl.appendChild(pg);drawFoot()}
       function drawFoot(){foot.replaceChildren();var picked=Object.keys(sel).map(function(k){return sel[k]});var m=el('span','msg');var sz=picked.reduce(function(a,x){return a+x.bytes},0);

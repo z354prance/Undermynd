@@ -377,7 +377,8 @@ func (s *Server) adminPotential(w http.ResponseWriter, r *http.Request) {
 // through Re-encode (files already queued are left as they are).
 func (s *Server) adminPotentialReencode(w http.ResponseWriter, r *http.Request) {
 	var in struct {
-		Keys []string `json:"keys"`
+		Keys       []string `json:"keys"`
+		FailedOnly bool     `json:"failedOnly"`
 	}
 	if !readJSON(w, r, &in) {
 		return
@@ -400,8 +401,14 @@ func (s *Server) adminPotentialReencode(w http.ResponseWriter, r *http.Request) 
 			continue
 		}
 		for _, p := range g.Paths {
-			if j, ok := s.Store.Get(pipeline.ReencodeID(p)); ok && j.State != job.Cleaned && j.State != job.Failed {
+			j, ok := s.Store.Get(pipeline.ReencodeID(p))
+			switch {
+			case ok && j.State == job.Cleaned && j.StateChanged.After(sum.At):
+				continue // converted since the scan
+			case ok && j.State != job.Cleaned && j.State != job.Failed:
 				already++
+				continue
+			case in.FailedOnly && (!ok || j.State != job.Failed):
 				continue
 			}
 			if queued >= 2000 {
