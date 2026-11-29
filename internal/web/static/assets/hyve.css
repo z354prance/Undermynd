@@ -709,3 +709,5 @@ body.ui .hv-potcount{font-weight:600;margin-right:6px}
 @media (max-width:760px){body.ui .hv-potgrid{grid-template-columns:1fr}body.ui .hv-potpickh{flex-wrap:wrap}body.ui .hv-potpickh input{width:100%}}
 body.ui label.hv-potpr{font:400 14px var(--ui);color:var(--text);margin:0;padding:6px 0;text-transform:none;letter-spacing:0}
 body.ui label.hv-potpr>b{font-size:14px;color:var(--text)}
+body.ui .hv-potfail{border:1px solid rgba(242,123,137,.35);background:rgba(242,123,137,.07);border-radius:10px;padding:10px 14px;margin:0 0 14px}
+body.ui .hv-potfail b{color:var(--bad)}body.ui .hv-potfail span{color:var(--dim);font-size:13px}body.ui .hv-potfail .hv-acts{margin-top:8px}
