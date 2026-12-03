@@ -1143,6 +1143,8 @@
       var notes=(sm.notes||[]).slice();if(!up.on)notes.push('Upgrades is off: switch it on and choose its profiles under Library › Upgrades to download titles again.');
       notes.forEach(function(n){inner.appendChild(el('p','hv-note warn',n))});
       if(cv.files)inner.appendChild(el('p','hv-note','Tdarr has converted '+cv.files.toLocaleString()+' of these since the scan ('+gb(cv.bytes)+'); they are off the list.'));
+      var la=sm.leftAlone||{};if(la.files){var lp=el('div','hv-note hv-potleft');lp.appendChild(document.createTextNode('Tdarr left '+la.files.toLocaleString()+' file'+(la.files===1?'':'s')+' ('+gb(la.bytes)+') as they were: its flow decided they need no work. They are not offered again unless they change. '));
+        var lm=el('span','msg');var lb=hvBtn('Send them to Tdarr again','',function(b){if(!confirm('Send all '+la.files+' to Tdarr again? Only worth it if you changed the Tdarr flow.'))return;b.disabled=true;api('POST','/tdarr/potential/retry-left').then(function(r){lm.className='msg ok';lm.textContent=r.queued+' queued';setTimeout(load,1200)}).catch(function(e){b.disabled=false;lm.className='msg err';lm.textContent=e.message})});lp.appendChild(lb);lp.appendChild(lm);inner.appendChild(lp)}
       var fGroups=(sm.groups||[]).filter(function(g){return ff[g.key]>0}),fN=fGroups.reduce(function(a,g){return a+ff[g.key]},0);
       if(fN){var fl=el('div','hv-potfail');fl.appendChild(el('b','',fN+' conversion'+(fN===1?'':'s')+' failed'));fl.appendChild(el('span','',' in '+fGroups.length+' folder'+(fGroups.length===1?'':'s')+'. The library files were left as they were; the reason for each is in Downloads › Pipeline (Problems).'));
         var fm=el('span','msg');var fa=el('div','hv-acts');

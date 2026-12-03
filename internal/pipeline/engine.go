@@ -40,11 +40,13 @@ type DownloadFailer interface {
 type Engine struct {
 	Store *store.Store
 	// Blobs keeps small state (Tdarr savings); nil: in memory.
-	Blobs      state.Blobs
-	savingsMem *Savings
-	Cfg        *config.Config
-	Log        *log.Logger
-	Now        func() time.Time
+	Blobs state.Blobs
+	// leftAloneMem holds the re-encode left-alone records when Blobs is nil.
+	leftAloneMem map[string]LeftAlone
+	savingsMem   *Savings
+	Cfg          *config.Config
+	Log          *log.Logger
+	Now          func() time.Time
 
 	// Override replaces every backend (tests).
 	Override backend.Backend

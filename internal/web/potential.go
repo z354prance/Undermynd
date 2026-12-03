@@ -65,6 +65,10 @@ type potSummary struct {
 	Titles     []potTitle   `json:"titles"` // the re-downloads by movie or series, largest first
 	Groups     []potReGroup `json:"groups"` // the re-encodes by movie or show folder, largest first
 	Notes      []string     `json:"notes,omitempty"`
+	// Files Tdarr already left alone (its flow says they need no work): not
+	// offered again until they change or the admin asks.
+	LeftAlone potGroup `json:"leftAlone"`
+	LeftPaths []string `json:"leftPaths,omitempty"`
 }
 
 // potReGroup is a movie or show folder with files fine to re-encode.
@@ -196,6 +200,20 @@ func (s *Server) scanPotential() {
 	sort.Slice(sum.ByCodec, func(i, j int) bool { return sum.ByCodec[i].Bytes > sum.ByCodec[j].Bytes })
 	sort.Slice(sum.ByRoot, func(i, j int) bool { return sum.ByRoot[i].Bytes > sum.ByRoot[j].Bytes })
 	sort.Slice(older, func(i, j int) bool { return older[i].Size > older[j].Size })
+	left := s.Engine.ReencodeLeftAlone()
+	kept := older[:0]
+	for _, f := range older {
+		if _, ok := left[filepath.Clean(f.Path)]; ok {
+			sum.LeftAlone.Files++
+			sum.LeftAlone.Bytes += f.Size
+			sum.LeftPaths = append(sum.LeftPaths, f.Path)
+			sum.Older.Files--
+			sum.Older.Bytes -= f.Size
+			continue
+		}
+		kept = append(kept, f)
+	}
+	older = kept
 	ix := s.buildIDIndex(context.Background(), s.Cfg.Get())
 	sum.Notes = ix.notes
 	titles := map[string]*potTitle{}
@@ -317,6 +335,7 @@ func (s *Server) adminPotential(w http.ResponseWriter, r *http.Request) {
 		// taken off it at once, not at the next scan.
 		queuedFiles, failedFiles := map[string]int{}, map[string]int{}
 		doneFiles, doneBytes := 0, int64(0)
+		leftFiles, leftBytes := 0, int64(0)
 		for _, g := range sum.Groups {
 			q, f := 0, 0
 			left := g
@@ -329,8 +348,13 @@ func (s *Server) adminPotential(w http.ResponseWriter, r *http.Request) {
 				if j, ok := s.Store.Get(pipeline.ReencodeID(p)); ok {
 					switch {
 					case j.State == job.Cleaned && j.StateChanged.After(sum.At):
-						doneFiles++
-						doneBytes += size
+						if strings.Contains(j.Reason, "left alone") {
+							leftFiles++
+							leftBytes += size
+						} else {
+							doneFiles++
+							doneBytes += size
+						}
 						continue
 					case j.State == job.Failed:
 						f++
@@ -349,10 +373,13 @@ func (s *Server) adminPotential(w http.ResponseWriter, r *http.Request) {
 			view.Groups = append(view.Groups, left)
 		}
 		sort.Slice(view.Groups, func(i, j int) bool { return view.Groups[i].Bytes > view.Groups[j].Bytes })
-		view.Reencode.Files -= doneFiles
-		view.Reencode.Bytes -= doneBytes
-		view.Older.Files -= doneFiles
-		view.Older.Bytes -= doneBytes
+		view.Reencode.Files -= doneFiles + leftFiles
+		view.Reencode.Bytes -= doneBytes + leftBytes
+		view.Older.Files -= doneFiles + leftFiles
+		view.Older.Bytes -= doneBytes + leftBytes
+		view.LeftAlone.Files += leftFiles
+		view.LeftAlone.Bytes += leftBytes
+		view.LeftPaths = nil
 		out["queuedFiles"], out["failedFiles"] = queuedFiles, failedFiles
 		out["converted"] = map[string]any{"files": doneFiles, "bytes": doneBytes}
 		out["summary"] = view
@@ -427,6 +454,32 @@ func (s *Server) adminPotentialReencode(w http.ResponseWriter, r *http.Request) 
 		failed = append(failed[:5], fmt.Sprintf("and %d more", len(failed)-5))
 	}
 	writeJSON(w, map[string]any{"queued": queued, "already": already, "skipped": failed})
+}
+
+// adminPotentialRetryLeft forgets every file Tdarr left alone and queues them
+// again (after the Tdarr flow was changed).
+func (s *Server) adminPotentialRetryLeft(w http.ResponseWriter, r *http.Request) {
+	left := s.Engine.ReencodeLeftAlone()
+	paths := make([]string, 0, len(left))
+	for p := range left {
+		paths = append(paths, p)
+	}
+	s.Engine.ForgetLeftAlone(paths)
+	queued, skipped := 0, 0
+	for _, p := range paths {
+		if _, err := s.Engine.SubmitReencode(p); err != nil {
+			skipped++
+			continue
+		}
+		queued++
+	}
+	s.pot.mu.Lock()
+	if s.pot.sum != nil {
+		s.pot.sum.LeftAlone = potGroup{}
+	}
+	s.pot.mu.Unlock()
+	s.Log.Printf("tdarr potential: %d files Tdarr had left alone queued again", queued)
+	writeJSON(w, map[string]int{"queued": queued, "skipped": skipped})
 }
 
 // adminPotentialUpgrade sends titles to Upgrades to be downloaded again from a

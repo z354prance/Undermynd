@@ -155,3 +155,33 @@ func TestReencodeRefusesFilesOutsideTheLibrary(t *testing.T) {
 		t.Fatal("a path that climbs out of the library must be refused")
 	}
 }
+
+// A file Tdarr leaves alone is remembered, so it is not sent through again
+// (and again) until it changes or is forgotten; an AV1 file is never sent.
+func TestReencodeLeftAloneIsNotSentAgain(t *testing.T) {
+	u, td, id, orig := reencodeRig(t)
+	in := filepath.Join(u.cfg.Get().Tdarr.InDir, id, filepath.Base(orig))
+	td.mu.Lock()
+	td.records[in] = map[string]any{"_id": in, "TranscodeDecisionMaker": "Not required"}
+	td.mu.Unlock()
+	u.tick(8)
+	j, _ := u.st.Get(id)
+	if j.State != job.Cleaned || !strings.Contains(j.Reason, "left alone") {
+		t.Fatalf("expected the file left alone, got %s (%s)", j.State, j.Reason)
+	}
+	if _, ok := u.eng.ReencodeLeftAlone()[orig]; !ok {
+		t.Fatal("the file should be recorded as left alone")
+	}
+	if _, err := u.eng.SubmitReencode(orig); err == nil || !strings.Contains(err.Error(), "left this file alone") {
+		t.Fatalf("a file Tdarr left alone must not be queued again: %v", err)
+	}
+	u.eng.ForgetLeftAlone([]string{orig})
+	if _, err := u.eng.SubmitReencode(orig); err != nil {
+		t.Fatalf("after forgetting, it can be sent again: %v", err)
+	}
+	av1 := filepath.Join(filepath.Dir(orig), "Other.mkv")
+	_ = os.WriteFile(av1, testMKV("V_AV1", 2000), 0o644)
+	if _, err := u.eng.SubmitReencode(av1); err == nil || !strings.Contains(err.Error(), "already AV1") {
+		t.Fatalf("an AV1 file must not be queued: %v", err)
+	}
+}
