@@ -186,6 +186,7 @@ func (e *Engine) passthrough(j job.Job) error {
 			c.Move(job.Cleaned, "Tdarr says no change is needed; the library file was left alone", e.Now())
 			return nil
 		})
+		e.noteLeftAlone(j.Original, j.OriginalSize, j.OriginalMod)
 		return nil
 	}
 	for _, f := range j.Files {

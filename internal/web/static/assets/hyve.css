@@ -711,3 +711,4 @@ body.ui label.hv-potpr{font:400 14px var(--ui);color:var(--text);margin:0;paddin
 body.ui label.hv-potpr>b{font-size:14px;color:var(--text)}
 body.ui .hv-potfail{border:1px solid rgba(242,123,137,.35);background:rgba(242,123,137,.07);border-radius:10px;padding:10px 14px;margin:0 0 14px}
 body.ui .hv-potfail b{color:var(--bad)}body.ui .hv-potfail span{color:var(--dim);font-size:13px}body.ui .hv-potfail .hv-acts{margin-top:8px}
+body.ui .hv-potleft{display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin:0 0 12px}

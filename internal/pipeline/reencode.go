@@ -59,6 +59,12 @@ func (e *Engine) SubmitReencode(path string) (job.Job, error) {
 	if err != nil || !fi.Mode().IsRegular() {
 		return job.Job{}, errors.New("not a regular file")
 	}
+	if c, err := media.VideoCodec(clean); err == nil && c == "av1" {
+		return job.Job{}, errors.New("already AV1")
+	}
+	if r, left := e.leftAloneNow(clean, fi.Size(), fi.ModTime().UnixNano()); left {
+		return job.Job{}, fmt.Errorf("Tdarr left this file alone on %s (its flow says it needs no work)", r.At.Format("Jan 2"))
+	}
 	id := ReencodeID(clean)
 	e.submitMu.Lock()
 	defer e.submitMu.Unlock()
