@@ -338,7 +338,7 @@ func (c *Client) start(gen uint64) error {
 		return fmt.Errorf("listening in the VPN: %w", err)
 	}
 	c.extra = append(c.extra, ln)
-	cl.AddListener(ln)
+	cl.AddListener(addrListener{ln})
 	cl.AddDialer(dialer.WithNetwork{Network: "tcp", Dialer: c.Net})
 	if pc, err := c.Net.ListenUDP(port); err == nil {
 		sp := &steady{PacketConn: pc, done: make(chan struct{})}
@@ -799,3 +799,34 @@ func (c *Client) Stats() Stats {
 }
 
 var _ backend.Backend = (*Client)(nil)
+
+// addrListener drops connections that have no remote address by the time
+// they are accepted (a peer that reset the connection inside the tunnel's
+// network stack). The torrent library reads the address of every accepted
+// connection without checking it, and a missing one crashed the whole
+// program in the library's own accept loop, where nothing can catch it.
+type addrListener struct{ net.Listener }
+
+func (l addrListener) Accept() (net.Conn, error) {
+	for {
+		c, err := l.Listener.Accept()
+		if err != nil {
+			return nil, err
+		}
+		if a := c.RemoteAddr(); a != nil && !isNilAddr(a) {
+			return c, nil
+		}
+		c.Close()
+	}
+}
+
+// isNilAddr catches a typed nil inside the net.Addr interface.
+func isNilAddr(a net.Addr) bool {
+	switch v := a.(type) {
+	case *net.TCPAddr:
+		return v == nil
+	case *net.UDPAddr:
+		return v == nil
+	}
+	return false
+}
